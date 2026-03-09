@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mô Phỏng Chuyển Động Phân Tử</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #0f172a; /* slate-900 */
+            color: #f8fafc; /* slate-50 */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            display: block;
+            background: radial-gradient(circle, #1e293b 0%, #020617 100%);
+            box-shadow: inset 0 0 50px rgba(0,0,0,0.5);
+        }
+        .control-panel {
+            background-color: rgba(30, 41, 59, 0.9);
+            backdrop-filter: blur(10px);
+        }
+        /* Custom scrollbar for sliders */
+        input[type=range] {
+            accent-color: #3b82f6;
+        }
+    </style>
+</head>
+<body class="flex flex-col md:flex-row h-[100dvh] w-full overflow-hidden bg-slate-900">
+
+    <!-- Khu vực hiển thị mô phỏng (Trên mobile ở trên, desktop ở phải) -->
+    <div class="relative w-full h-[55%] md:flex-1 md:h-full order-1 md:order-2 z-10" id="canvas-container">
+        <canvas id="sim-canvas" class="absolute inset-0 w-full h-full"></canvas>
+    </div>
+
+    <!-- Bảng điều khiển (Trên mobile ở dưới, desktop ở trái) -->
+    <div class="control-panel w-full h-[45%] md:w-80 md:h-full p-4 md:p-6 flex flex-col gap-4 shadow-2xl overflow-y-auto order-2 md:order-1 border-t md:border-t-0 md:border-r border-slate-700/50">
+        
+        <div>
+            <h1 class="text-xl md:text-2xl font-bold text-blue-400 mb-1">Thuyết Động Học</h1>
+            <p class="text-xs md:text-sm text-gray-400">Mô phỏng sự chuyển động hỗn loạn không ngừng.</p>
+        </div>
+
+        <!-- Trạng thái -->
+        <div class="flex gap-2">
+            <button id="btn-play" class="flex-1 bg-blue-600 hover:bg-blue-500 text-white py-2 px-4 rounded font-semibold transition-colors text-sm md:text-base">Tạm dừng</button>
+            <button id="btn-reset" class="flex-1 bg-gray-700 hover:bg-gray-600 text-white py-2 px-4 rounded font-semibold transition-colors text-sm md:text-base">Làm mới</button>
+        </div>
+
+        <!-- Điều khiển Nhiệt độ -->
+        <div class="space-y-1">
+            <div class="flex justify-between">
+                <label for="temp-slider" class="font-medium text-sm">Nhiệt độ (Tốc độ):</label>
+                <span id="temp-val" class="text-blue-300 font-mono text-sm">27 °C</span>
+            </div>
+            <input type="range" id="temp-slider" min="-273" max="727" value="27" class="w-full">
+        </div>
+
+        <!-- Điều khiển Số lượng hạt -->
+        <div class="space-y-1">
+            <div class="flex justify-between">
+                <label for="count-slider" class="font-medium text-sm">Số lượng phân tử:</label>
+                <span id="count-val" class="text-blue-300 font-mono text-sm">150</span>
+            </div>
+            <input type="range" id="count-slider" min="10" max="400" value="150" class="w-full">
+        </div>
+
+        <!-- Điều khiển Kích thước -->
+        <div class="space-y-1">
+            <div class="flex justify-between">
+                <label for="size-slider" class="font-medium text-sm">Kích thước phân tử:</label>
+                <span id="size-val" class="text-blue-300 font-mono text-sm">4</span>
+            </div>
+            <input type="range" id="size-slider" min="2" max="10" value="4" class="w-full">
+        </div>
+
+        <!-- Tính năng chuyển động Brown -->
+        <div class="mt-2 pt-3 border-t border-gray-700">
+            <label class="flex items-center gap-3 cursor-pointer">
+                <input type="checkbox" id="brownian-toggle" class="w-5 h-5 accent-yellow-500 rounded cursor-pointer">
+                <span class="font-medium text-sm text-yellow-400">Chuyển động Brown</span>
+            </label>
+        </div>
+
+        <!-- Thống kê -->
+        <div class="mt-auto pt-2 text-xs text-gray-500 font-mono flex justify-between">
+            <p>Trạng thái: <span id="status-text" class="text-green-400">Đang chạy</span></p>
+            <p>FPS: <span id="fps-text">60</span></p>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('sim-canvas');
+        const ctx = canvas.getContext('2d');
+        const container = document.getElementById('canvas-container');
+
+        // UI Elements
+        const tempSlider = document.getElementById('temp-slider');
+        const tempVal = document.getElementById('temp-val');
+        const countSlider = document.getElementById('count-slider');
+        const countVal = document.getElementById('count-val');
+        const sizeSlider = document.getElementById('size-slider');
+        const sizeVal = document.getElementById('size-val');
+        const brownianToggle = document.getElementById('brownian-toggle');
+        const btnPlay = document.getElementById('btn-play');
+        const btnReset = document.getElementById('btn-reset');
+        const statusText = document.getElementById('status-text');
+        const fpsText = document.getElementById('fps-text');
+
+        // Biến trạng thái mô phỏng
+        let particles = [];
+        let isPaused = false;
+        let animationId;
+        let baseSpeed = 2; // Tốc độ chuẩn ở 300K
+        let currentTemp = parseInt(tempSlider.value);
+        let particleCount = parseInt(countSlider.value);
+        let baseRadius = parseInt(sizeSlider.value);
+        let showBrownian = brownianToggle.checked;
+        
+        // Theo dõi FPS
+        let lastTime = 0;
+        let frameCount = 0;
+
+        // Bảng màu cho các phân tử
+        const colors = ['#60a5fa', '#34d399', '#f87171', '#a78bfa', '#fbbf24'];
+
+        // Điều chỉnh kích thước canvas
+        function resizeCanvas() {
+            canvas.width = container.clientWidth;
+            canvas.height = container.clientHeight;
+            // Không khởi tạo lại để tránh làm phiền khi đang chạy
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        // --- HÀM TOÁN HỌC VÀ VẬT LÝ ---
+
+        function randomIntFromRange(min, max) {
+            return Math.floor(Math.random() * (max - min + 1) + min);
+        }
+
+        function distance(x1, y1, x2, y2) {
+            const xDist = x2 - x1;
+            const yDist = y2 - y1;
+            return Math.sqrt(Math.pow(xDist, 2) + Math.pow(yDist, 2));
+        }
+
+        // Xoay vector vận tốc để tính toán va chạm 1 chiều
+        function rotate(velocity, angle) {
+            return {
+                x: velocity.x * Math.cos(angle) - velocity.y * Math.sin(angle),
+                y: velocity.x * Math.sin(angle) + velocity.y * Math.cos(angle)
+            };
+        }
+
+        // Xử lý va chạm đàn hồi 2D
+        function resolveCollision(particle, otherParticle) {
+            const xVelocityDiff = particle.velocity.x - otherParticle.velocity.x;
+            const yVelocityDiff = particle.velocity.y - otherParticle.velocity.y;
+
+            const xDist = otherParticle.x - particle.x;
+            const yDist = otherParticle.y - particle.y;
+
+            // Kiểm tra xem 2 hạt có đang tiến lại gần nhau không (tránh dính nhau)
+            if (xVelocityDiff * xDist + yVelocityDiff * yDist >= 0) {
+                // Góc giữa 2 hạt
+                const angle = -Math.atan2(otherParticle.y - particle.y, otherParticle.x - particle.x);
+
+                // Khối lượng
+                const m1 = particle.mass;
+                const m2 = otherParticle.mass;
+
+                // Xoay trục tọa độ sao cho trục x đi qua tâm 2 hạt
+                const u1 = rotate(particle.velocity, angle);
+                const u2 = rotate(otherParticle.velocity, angle);
+
+                // Tính toán vận tốc mới theo phương x (va chạm đàn hồi 1D)
+                const v1 = { x: u1.x * (m1 - m2) / (m1 + m2) + u2.x * 2 * m2 / (m1 + m2), y: u1.y };
+                const v2 = { x: u2.x * (m2 - m1) / (m1 + m2) + u1.x * 2 * m1 / (m1 + m2), y: u2.y };
+
+                // Xoay trục tọa độ trở lại
+                const vFinal1 = rotate(v1, -angle);
+                const vFinal2 = rotate(v2, -angle);
+
+                // Cập nhật vận tốc
+                particle.velocity.x = vFinal1.x;
+                particle.velocity.y = vFinal1.y;
+                otherParticle.velocity.x = vFinal2.x;
+                otherParticle.velocity.y = vFinal2.y;
+            }
+        }
+
+        // --- LỚP PHÂN TỬ ---
+
+        class Particle {
+            constructor(x, y, radius, color, mass, isBrownian = false) {
+                this.x = x;
+                this.y = y;
+                this.velocity = {
+                    x: (Math.random() - 0.5) * baseSpeed * ((currentTemp + 273) / 300),
+                    y: (Math.random() - 0.5) * baseSpeed * ((currentTemp + 273) / 300)
+                };
+                this.radius = radius;
+                this.color = color;
+                this.mass = mass;
+                this.isBrownian = isBrownian;
+                // Nếu là hạt Brown, vận tốc ban đầu rất nhỏ hoặc bằng 0
+                if (isBrownian) {
+                    this.velocity = { x: 0, y: 0 };
+                }
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2, false);
+                
+                if (this.isBrownian) {
+                    // Hiệu ứng cho hạt phấn hoa (hạt Brown)
+                    ctx.fillStyle = '#fbbf24'; // yellow-400
+                    ctx.fill();
+                    ctx.lineWidth = 3;
+                    ctx.strokeStyle = '#f59e0b';
+                    ctx.stroke();
+                    
+                    // Vẽ dấu cộng nhỏ ở giữa
+                    ctx.beginPath();
+                    ctx.moveTo(this.x - 5, this.y);
+                    ctx.lineTo(this.x + 5, this.y);
+                    ctx.moveTo(this.x, this.y - 5);
+                    ctx.lineTo(this.x, this.y + 5);
+                    ctx.strokeStyle = '#78350f';
+                    ctx.lineWidth = 2;
+                    ctx.stroke();
+                } else {
+                    // Phân tử bình thường có hiệu ứng sáng (glow)
+                    ctx.shadowBlur = 10;
+                    ctx.shadowColor = this.color;
+                    ctx.fillStyle = this.color;
+                    ctx.fill();
+                    ctx.shadowBlur = 0; // Reset
+                }
+                ctx.closePath();
+            }
+
+            update(particles) {
+                this.draw();
+
+                // Kiểm tra va chạm với các hạt khác
+                for (let i = 0; i < particles.length; i++) {
+                    if (this === particles[i]) continue;
+
+                    // Tối ưu hóa: Kiểm tra hình hộp chữ nhật trước (AABB)
+                    if (Math.abs(this.x - particles[i].x) > this.radius + particles[i].radius || 
+                        Math.abs(this.y - particles[i].y) > this.radius + particles[i].radius) {
+                        continue;
+                    }
+
+                    if (distance(this.x, this.y, particles[i].x, particles[i].y) - (this.radius + particles[i].radius) <= 0) {
+                        resolveCollision(this, particles[i]);
+                    }
+                }
+
+                // Kiểm tra va chạm với tường (Canvas boundaries)
+                if (this.x - this.radius <= 0) {
+                    this.velocity.x = Math.abs(this.velocity.x);
+                    this.x = this.radius; // Ngăn bị kẹt
+                } else if (this.x + this.radius >= canvas.width) {
+                    this.velocity.x = -Math.abs(this.velocity.x);
+                    this.x = canvas.width - this.radius;
+                }
+
+                if (this.y - this.radius <= 0) {
+                    this.velocity.y = Math.abs(this.velocity.y);
+                    this.y = this.radius;
+                } else if (this.y + this.radius >= canvas.height) {
+                    this.velocity.y = -Math.abs(this.velocity.y);
+                    this.y = canvas.height - this.radius;
+                }
+
+                // Áp dụng nhiệt độ: Đảm bảo hạt không dừng hẳn nếu nhiệt độ > 0
+                // Tuy nhiên, để tự nhiên, ta chỉ áp dụng thay đổi khi slider thay đổi (xem sự kiện slider)
+                
+                // Giới hạn vận tốc tối đa để tránh lỗi xuyên thấu
+                const maxSpeed = 15;
+                const speed = Math.sqrt(this.velocity.x**2 + this.velocity.y**2);
+                if (speed > maxSpeed) {
+                    this.velocity.x = (this.velocity.x / speed) * maxSpeed;
+                    this.velocity.y = (this.velocity.y / speed) * maxSpeed;
+                }
+
+                // Cập nhật vị trí
+                this.x += this.velocity.x;
+                this.y += this.velocity.y;
+            }
+        }
+
+        // Khởi tạo các hạt
+        function init() {
+            particles = [];
+            
+            // Nếu bật chuyển động Brown, thêm 1 hạt khổng lồ
+            if (showBrownian) {
+                const brownianRadius = 40;
+                const brownianMass = 100; // Khối lượng rất lớn so với phân tử
+                let x = canvas.width / 2;
+                let y = canvas.height / 2;
+                particles.push(new Particle(x, y, brownianRadius, '#fbbf24', brownianMass, true));
+            }
+
+            // Thêm các phân tử khí
+            for (let i = 0; i < particleCount; i++) {
+                const radius = baseRadius;
+                const mass = 1; // Khối lượng chuẩn của 1 phân tử
+                const color = colors[Math.floor(Math.random() * colors.length)];
+                
+                let x, y;
+                let isOverlapping;
+                let attempts = 0; // Tránh lặp vô hạn nếu canvas quá nhỏ
+
+                // Đảm bảo các hạt không bị đè lên nhau lúc bắt đầu
+                do {
+                    x = randomIntFromRange(radius, canvas.width - radius);
+                    y = randomIntFromRange(radius, canvas.height - radius);
+                    isOverlapping = false;
+                    
+                    for (let j = 0; j < particles.length; j++) {
+                        if (distance(x, y, particles[j].x, particles[j].y) - (radius + particles[j].radius) < 0) {
+                            isOverlapping = true;
+                            break;
+                        }
+                    }
+                    attempts++;
+                    if(attempts > 500) break; 
+                } while (isOverlapping);
+
+                particles.push(new Particle(x, y, radius, color, mass));
+            }
+        }
+
+        // Vòng lặp mô phỏng
+        function animate(timestamp) {
+            if (!isPaused) {
+                requestAnimationFrame(animate);
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+                for (let i = 0; i < particles.length; i++) {
+                    particles[i].update(particles);
+                }
+
+                // Tính toán FPS
+                frameCount++;
+                if (timestamp - lastTime >= 1000) {
+                    fpsText.innerText = frameCount;
+                    frameCount = 0;
+                    lastTime = timestamp;
+                }
+            }
+        }
+
+        // --- SỰ KIỆN GIAO DIỆN ---
+
+        // Play/Pause
+        btnPlay.addEventListener('click', () => {
+            isPaused = !isPaused;
+            if (isPaused) {
+                btnPlay.innerText = "Tiếp tục";
+                btnPlay.classList.replace('bg-blue-600', 'bg-green-600');
+                btnPlay.classList.replace('hover:bg-blue-500', 'hover:bg-green-500');
+                statusText.innerText = "Đã tạm dừng";
+                statusText.className = "text-yellow-400";
+            } else {
+                btnPlay.innerText = "Tạm dừng";
+                btnPlay.classList.replace('bg-green-600', 'bg-blue-600');
+                btnPlay.classList.replace('hover:bg-green-500', 'hover:bg-blue-500');
+                statusText.innerText = "Đã chạy";
+                statusText.className = "text-green-400";
+                lastTime = performance.now();
+                animate(performance.now());
+            }
+        });
+
+        // Reset
+        btnReset.addEventListener('click', () => {
+            init();
+        });
+
+        // Thay đổi nhiệt độ
+        tempSlider.addEventListener('input', (e) => {
+            const newTemp = parseInt(e.target.value);
+            tempVal.innerText = newTemp + " °C";
+            
+            // Chuyển đổi sang Kelvin để tính toán tỷ lệ (0K = -273°C)
+            const newK = newTemp + 273;
+            const currentK = currentTemp + 273;
+            
+            // Tính hệ số thay đổi vận tốc
+            let tempFactor = 0;
+            if (currentK > 0) {
+                tempFactor = newK / currentK;
+            } else if (newK > 0) {
+                // Nếu nhiệt độ hiện tại là -273°C (0K), cấp vận tốc ngẫu nhiên mới
+                particles.forEach(p => {
+                    if (!p.isBrownian) {
+                        p.velocity.x = (Math.random() - 0.5) * baseSpeed * (newK / 300);
+                        p.velocity.y = (Math.random() - 0.5) * baseSpeed * (newK / 300);
+                    }
+                });
+                currentTemp = newTemp;
+                return;
+            }
+
+            particles.forEach(p => {
+                p.velocity.x *= tempFactor;
+                p.velocity.y *= tempFactor;
+            });
+
+            // Xử lý trường hợp nhiệt độ = -273°C (đóng băng tuyệt đối)
+            if (newTemp === -273) {
+                particles.forEach(p => {
+                    p.velocity.x = 0;
+                    p.velocity.y = 0;
+                });
+            }
+
+            currentTemp = newTemp;
+        });
+
+        // Thay đổi số lượng hạt
+        countSlider.addEventListener('input', (e) => {
+            countVal.innerText = e.target.value;
+            // Debounce nhẹ để không reset liên tục khi kéo
+            clearTimeout(window.countTimeout);
+            window.countTimeout = setTimeout(() => {
+                particleCount = parseInt(e.target.value);
+                init();
+            }, 100);
+        });
+
+        // Thay đổi kích thước
+        sizeSlider.addEventListener('input', (e) => {
+            sizeVal.innerText = e.target.value;
+            baseRadius = parseInt(e.target.value);
+            particles.forEach(p => {
+                if (!p.isBrownian) {
+                    p.radius = baseRadius;
+                }
+            });
+        });
+
+        // Toggle Brownian
+        brownianToggle.addEventListener('change', (e) => {
+            showBrownian = e.target.checked;
+            init(); // Cần khởi tạo lại để đặt hạt to ở giữa
+        });
+
+        // --- BẮT ĐẦU ---
+        init();
+        lastTime = performance.now();
+        animate(performance.now());
+
+    </script>
+</body>
+</html>
